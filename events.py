@@ -6,7 +6,7 @@ from pathlib import Path
 LOG_PATH = Path("agent_log.jsonl")
 
 class ErrorKind(str, Enum):
-    UNKOWN_TOOL = "unknown_tool"
+    UNKNOWN_TOOL = "unknown_tool"
     BAD_ARGUMENTS = "bad_arguments"
     EXCEPTION = "exception"
     PATH_ESCAPE = "path_escape"
@@ -38,7 +38,7 @@ class RunStart(Event):
     model: str 
     task_id: str
     max_tokens: int
-    temperature: int
+    temperature: str = "default"
     
 @dataclass(kw_only=True)
 class ModelCall(Event):
@@ -63,7 +63,6 @@ class ToolUse(Event):
     tool_use_id: str
     args: str
     output_length: int
-    step: int | None = None
     is_error: bool
     duration_ms: float
     output_text: str

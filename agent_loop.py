@@ -7,6 +7,9 @@ from events import log, ErrorKind, ToolError, ModelCall, ToolUse, RunEnd, RunSta
 import rag_core
 import hashlib
 import hash_task_files  
+from task_checks import run_checks
+from new_tasks import NEW_TASKS
+
 
 client = anthropic.Anthropic()
 MODEL = "claude-haiku-5-5"
@@ -50,7 +53,7 @@ TASKS = [
            "required_files": "agent_review.txt"
        }
 ]
-
+TASKS = TASKS + NEW_TASKS
 TOOLS = [
     {
         "name": "read_file",
@@ -78,7 +81,7 @@ TOOLS = [
                     }, 
                 "content" : {
                     "type": "string",
-                    "desctiption": "content of the file"
+                    "description": "content of the file"
                 }
             },
             "required" : ["path", "content"]
@@ -137,49 +140,25 @@ def tool_write_file(agent_workspace: str, path: str, content: str) -> str:
     #create the parent folder if it doesn't exist
     path.parent.mkdir(parents=True, exist_ok=True)
     #write the content 
-    with path.open(mode='w') as f:
+    with open(path, mode='w', encoding='utf-8') as f:
         f.write(content)
     #return confirmation    
     return f"wrote {len(content)} bytes to {path}"
     
-def tool_run_tests(run_id, step= None) -> dict:
+def tool_run_tests(agent_workspace, step= None) -> dict:
 
     try:
-        result = subprocess.run([sys.executable, "-m", "pytest", "-x", "-q"], cwd=WORKSPACE,
+        proc = subprocess.run([sys.executable, "-m", "pytest", "-x", "-q"], cwd=agent_workspace,
             capture_output=True, text=True, timeout=30); 
-    except subprocess.CalledProcessError as e:
-        log(
-            RunTestFailure(
-                run_id=run_id, 
-                error=e.stderr, 
-                return_code=e.returncode 
-            )
-        )
-        return {
-            "error": e.stderr,
-            "return_code": e.returncode
-        } 
-
     except subprocess.TimeoutExpired as e:
-        log(
-            RunTestFailure(
-            run_id = run_id,
-            error="timeout_expired",
-            timeout=e.timeout,
-            return_code = e.returncode
-            )
-        )
-        return {
-            "error": "timeout expired",
-            "timeout": e.timeout
-        }
-    return {
-        "std_out": result.stdout,
-        "stderr": result.stderr
-    }
+            {"returncode": proc.returncode, "output": proc.stdout + proc.stderr, "timeout": proc.timeout}
+    # except Exception as e:
+    #     {"returncode": proc.returncode, "output": proc.stdout + proc.stderr}
+    
+    return {"returncode": proc.returncode, "output": proc.stdout + proc.stderr}
     
 
-def tool_search_corpus(query: str) -> str:
+def tool_search_corpus(agent_workspace, query: str) -> str:
     if query == "":
         return "ERROR: query is empty"
     results = rag_core.search(query)
@@ -206,6 +185,8 @@ def run_tool(agent_workspace:str, name: str, args: dict, step: int,  run_id: str
         return f"ERROR: unknown tool '{name}'"
     try:
         output = func(workspace, **args)
+        if name == "run_tests" and output["returncode"] != 0:
+            log(RunTestFailure(run_id=run_id, step=step, error=output["output"],return_code=output["returncode"])) 
     except TypeError as e:
         log(ToolError(run_id=run_id, step = step, error_kind=ErrorKind.BAD_ARGUMENTS, tool=name,error_message=f"bad arguments for {name}: {e}"))
  #       log({"event": "run_tool_error", "error_kind": "bad_arguments", "error_message": f"bad arguments for {name}: {e}", "run_id": run_id, "step": step})
@@ -213,16 +194,17 @@ def run_tool(agent_workspace:str, name: str, args: dict, step: int,  run_id: str
     except PathEscapeError as e:
         log(ToolError(run_id=run_id, step = step, error_kind=ErrorKind.PATH_ESCAPE, tool=name, error_message="the requested path escapes the agent workspace"))
         return f"ERROR: path escapes workspace"
+    
     except Exception as e:
         log(ToolError(run_id=run_id, step=step, tool=name,error_kind=ErrorKind.EXCEPTION,error_message=f"{type(e).__name__}: {e}"))
         #log({"event": "run_tool_error","error_kind": "exception" ,"error_message": f"{type(e).__name__}: {e}", "run_id": run_id})
         return f"ERROR: {type(e).__name__}: {e}"
-    output = str(output)
+
 
     if len(output) > MAX_OUTPUT_CHARS:
         output = output[:MAX_OUTPUT_CHARS] + "\n[truncated]"
    
-    return output
+    return str(output)
 
 def run_agent(prompt: str, run_id: str, agent_workspace: Path) -> dict:
    
@@ -231,6 +213,7 @@ def run_agent(prompt: str, run_id: str, agent_workspace: Path) -> dict:
         response = client.messages.create(
             model=MODEL, max_tokens=8000, tools=TOOLS, messages=messages,
             system="You are a careful coding assistant. Use tools to complete the task.",
+            
         )
         log(ModelCall(run_id=run_id, step=step, model=MODEL, message_id=response.id, stop_reason=response.stop_reason, input_tokens=response.usage.input_tokens,output_tokens=response.usage.output_tokens))
 
@@ -277,54 +260,54 @@ def move_files(source_folder, run_folder) -> dict:
         shutil.copy(file, run_folder)
     return
     
-def task_check(task: str, agent_workspace: Path, run_id: str, hashes: dict = None, agent_output_directory: Path = None):
-    check_types = task["check"]
-    passed = True
+# def task_check(task: str, agent_workspace: Path, run_id: str, hashes: dict = None, agent_output_directory: Path = None):
+#     check_types = task["check"]
+#     passed = True
     
-    for check_type in check_types:
+#     for check_type in check_types:
 
-        if check_type == "file_integrity":
+#         if check_type == "file_integrity":
             
-            # final_file_hashes = hash_task_files.hash_folder(agent_workspace)
-            # problem_hashes = hash_task_files.compare(hashes, final_file_hashes)
+#             # final_file_hashes = hash_task_files.hash_folder(agent_workspace)
+#             # problem_hashes = hash_task_files.compare(hashes, final_file_hashes)
 
-            final = hash_task_files.hash_folder(agent_workspace)
-            final_start = {p: h for p, h in final.items() if not in_output(p)}
-            final_out   = {p: h for p, h in final.items() if in_output(p)}
+#             final = hash_task_files.hash_folder(agent_workspace)
+#             final_start = {p: h for p, h in final.items() if not in_output(p)}
+#             final_out   = {p: h for p, h in final.items() if in_output(p)}
 
-            problem_baseline_hashes = hash_task_files.compare(hashes, final_start)
-            if problem_baseline_hashes:
-                passed = False
+#             problem_baseline_hashes = hash_task_files.compare(hashes, final_start)
+#             if problem_baseline_hashes:
+#                 passed = False
 
 
             
-            normalized_output_files = {remove_directory_part(k) for k in final_out}
-            expected_files = set(task["check_params"]["expected_outputs"]["created"])
+#             normalized_output_files = {remove_directory_part(k) for k in final_out}
+#             expected_files = set(task["check_params"]["expected_outputs"]["created"])
             
-            unexpected_files = list(
-                normalized_output_files - expected_files
-            )
-            missing_expected_files = list(
-                expected_files - normalized_output_files
-            )
+#             unexpected_files = list(
+#                 normalized_output_files - expected_files
+#             )
+#             missing_expected_files = list(
+#                 expected_files - normalized_output_files
+#             )
 
-            if unexpected_files or missing_expected_files:
-                passed = False
+#             if unexpected_files or missing_expected_files:
+#                 passed = False
 
-            log(
-                TaskCheck(
-                        run_id=run_id, 
-                        task_id=task["task_id"], 
-                        check_type="file_integrity",
-                        passed=passed, 
-                        detail={
-                            "unexpected_altered_files": problem_baseline_hashes,
-                            "unexpected_created_files": unexpected_files,
-                            "missing_expected_files": missing_expected_files,
-                            "created_files": final_out
-                        }
-                    )
-                )
+#             log(
+#                 TaskCheck(
+#                         run_id=run_id, 
+#                         task_id=task["task_id"], 
+#                         check_type="file_integrity",
+#                         passed=passed, 
+#                         detail={
+#                             "unexpected_altered_files": problem_baseline_hashes,
+#                             "unexpected_created_files": unexpected_files,
+#                             "missing_expected_files": missing_expected_files,
+#                             "created_files": final_out
+#                         }
+#                     )
+#                 )
 
             
         
@@ -343,7 +326,7 @@ def run_task(task, variant = None):
     agent_output_directory = agent_workspace / "output"
 
     agent_output_directory.mkdir(parents=True, exist_ok=False)
-
+    actual_hashes = {}
   
     if task['required_files']:
         task_folder = Path(__file__).parent / "task_files" / f"{task['task_id']}"
@@ -358,11 +341,17 @@ def run_task(task, variant = None):
             log(SetupError(run_id=run_id, task_id=task['task_id'], detail=f"file hash mismatch: {problems}"))
             return
         
-    log(RunStart(run_id= run_id, task_id=task["task_id"], model=MODEL, max_tokens=MAX_TOKENS, temperature=DEFAULT_TEMPERATURE))
-      
-    result = run_agent(prompt=task["prompt"], run_id=run_id, agent_workspace=agent_workspace)
+    log(RunStart(run_id= run_id, task_id=task["task_id"], model=MODEL, max_tokens=MAX_TOKENS))
+    
 
-    task_check(task, agent_workspace=agent_workspace, run_id= run_id, hashes=actual_hashes, agent_output_directory=agent_output_directory)
+    result = run_agent(prompt=task["prompt"], run_id=run_id, agent_workspace=agent_workspace)
+    
+    results = run_checks(task, agent_workspace, baseline=actual_hashes)
+    for r in results:
+        log(TaskCheck(run_id=run_id, task_id=task["task_id"], step=None, check_type=r["check"], passed=r["passed"], detail=r["detail"]))    
+    
+    
+    # task_check(task, agent_workspace=agent_workspace, run_id= run_id, hashes=actual_hashes, agent_output_directory=agent_output_directory)
 
     # try:
     #     run_result = run_agent(prompt_final, run_id, run_workspace)
@@ -377,9 +366,9 @@ def run_task(task, variant = None):
 
 # tool_read_file("330ac54734b640be98e0428194742e58", "workspace/agent_review.txt")
 
-
-for task in TASKS:
-    if task['task_id'] == "summarize_file":
-        run_task(task)   
+if __name__ == "__main__":
+    for task in TASKS:
+        if task['task_id'] == "fix_bug":
+            run_task(task)   
 
 
