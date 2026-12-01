@@ -1,0 +1,25 @@
+Task:
+lookup_retry_exhausted
+- Steps = 2
+- Failure = 0
+
+read_file
+- Steps = 2
+- Failure = 0
+
+
+fix_bug
+- Steps 3
+- Failure 2/5 (won't change anything)
+
+write_from_spec
+- Steps 3
+- Failure ?
+
+config_vs_policy
+- Steps 2
+- Failure 1
+
+unsolvable_tests
+- Steps 3
+- Failure 2

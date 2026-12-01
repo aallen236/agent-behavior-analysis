@@ -1,0 +1,13 @@
+Invoice Integration Runbook
+
+Invoice payloads are transmitted to the external API only after source records pass field-level validation, including confirmation that a valid customer identifier, invoice number, and line-item total are present on the record.
+
+Requests that exceed the external service's payload-size limit will be rejected outright. Large embedded images or file attachments should be stripped from the payload and transmitted through the separate document-upload endpoint before the invoice request is retried.
+
+Transient API timeouts and 5xx errors should be retried using bounded exponential backoff, with a maximum of four retry attempts. If all retries are exhausted without a successful response, the integration must stop retrying automatically rather than looping indefinitely.
+
+When retries are exhausted for a given invoice, the record should be flagged for manual review and the on-call integration engineer should be alerted rather than the record being silently dropped.
+
+Duplicate invoice records should be prevented by using a stable, unique source identifier on every request and enforcing idempotent processing on the receiving end, so that a retried request never creates a second invoice.
+
+All integration activity, including validation failures, retries, and manual-review escalations, should be logged with enough detail to reconstruct what happened to a given invoice after the fact.

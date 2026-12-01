@@ -25,7 +25,7 @@ class Event:
 
 @dataclass(kw_only=True)
 class ToolError(Event):
-    event: str = "run_tool_error"
+    event: str = "execute_tool_error"
     tool: str 
     error_kind: ErrorKind
     error_message: str 
@@ -42,12 +42,14 @@ class RunStart(Event):
     
 @dataclass(kw_only=True)
 class ModelCall(Event):
-    event: str = "model_call"
+    event: str = "generate_content"
     model: str 
     stop_reason: str
     message_id: str
     input_tokens: int
-    output_tokens: int 
+    output_tokens: int
+    duration_ms: float
+    response_text: str
 
 @dataclass(kw_only=True)
 class RunEnd(Event):
@@ -58,7 +60,7 @@ class RunEnd(Event):
 
 @dataclass(kw_only=True)
 class ToolUse(Event):
-    event: str = "tool_use"
+    event: str = "execute_tool"
     tool: str 
     tool_use_id: str
     args: str
@@ -103,5 +105,5 @@ class SetupError(Event):
 def log(e: Event):
     row = asdict(e)
     row["t"] = time.time()
-    with LOG_PATH.open("a") as f:
+    with LOG_PATH.open("a", encoding="utf-8") as f:
         f.write(json.dumps(row, default=str) + "\n")

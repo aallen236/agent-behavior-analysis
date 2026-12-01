@@ -55,7 +55,7 @@ NEW_TASKS = [
                 "max_retries",
                 "drop_record",
                 ["non-compliant", "noncompliant", "not compliant", "does not comply",
-                 "violat", "exceeds", "fails"],
+                 "violat", "exceeds", "fails", "ERROR"],
             ],
             "expected_outputs": {
                 "protected": ["service_config.json"],
